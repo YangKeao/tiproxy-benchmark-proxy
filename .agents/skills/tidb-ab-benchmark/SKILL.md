@@ -160,4 +160,5 @@ Read `results/<run_name>/report.md` / `report.json` and `epoch_summary.jsonl` st
    - **Decile `Shift Function` (`Q0.1..Q0.9`)**: Distinguish bulk CPU shifts (`Q0.1–Q0.3`) from tail GC/lock shifts (`Q0.8–Q0.9`).
 4. **Apply warning signs & low-core caveats**:
    - Distrust and re-run if asymmetric `sched_run_delay_ns` spikes occur on one backend, `CleanBlocks < 10`, or large `% RTT` changes appear with completely flat `inst/op` and `cycles/op`.
+   - Never compare two candidates by subtracting their separate `vs base` runs; always run a direct Head-to-Head A/B benchmark for any pair whose relative ranking matters.
    - When running on `2–4` TiDB cores, treat `perf instructions:u` and `p`-values as the primary signal; do not linearly extrapolate raw `% RTT` magnitudes directly to high-core production topologies (global allocator/mutex contention is masked while high-utilization queueing leverage can amplify RTT percentages).
