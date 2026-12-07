@@ -35,9 +35,6 @@ var (
 	ErrTargetUnhealthy = errors.New("target backend becomes unhealthy")
 	ErrInTxn           = errors.New("connection is in transaction")
 	ErrClosing         = errors.New("connection is closing")
-
-	// initSQLMu serializes InitSQL across concurrent connections so global-variable updates avoid TiKV write conflicts.
-	initSQLMu sync.Mutex
 )
 
 const (
@@ -109,6 +106,7 @@ type BCConfig struct {
 	RequireBackendTLS             bool
 	CmdObserver                   CmdObserver
 	InitSQL                       func(backendID string) string
+	InitSQLMu                     *sync.Mutex
 	InjectDelay                   func(backendID string) time.Duration
 }
 
@@ -287,9 +285,11 @@ func (mgr *BackendConnManager) execInitSQL(backendIO pnet.PacketIO, backendID st
 	if initSQL == "" {
 		return nil
 	}
-	initSQLMu.Lock()
+	if mgr.config.InitSQLMu != nil {
+		mgr.config.InitSQLMu.Lock()
+		defer mgr.config.InitSQLMu.Unlock()
+	}
 	_, _, err := mgr.cmdProcessor.query(backendIO, initSQL)
-	initSQLMu.Unlock()
 	return err
 }
 

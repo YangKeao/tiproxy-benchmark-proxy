@@ -59,6 +59,7 @@ type SQLServer struct {
 	dialer                BackendDialer
 	cmdObserver           backend.CmdObserver
 	initSQL               func(backendID string) string
+	initSQLMu             sync.Mutex
 	injectDelay           func(backendID string) time.Duration
 	disableBackendMonitor bool
 	wg                    waitgroup.WaitGroup
@@ -284,6 +285,7 @@ func (s *SQLServer) onConn(ctx context.Context, conn net.Conn, addr string) {
 				ShuttingDown:        s.shuttingDown.Load,
 				CmdObserver:         s.cmdObserver,
 				InitSQL:             s.initSQL,
+				InitSQLMu:           &s.initSQLMu,
 				InjectDelay:         s.injectDelay,
 				DialContext: func(ctx context.Context, backendInst router.BackendInst, addr string) (net.Conn, error) {
 					if s.dialer != nil {
