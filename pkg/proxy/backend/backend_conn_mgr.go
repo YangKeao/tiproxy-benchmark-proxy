@@ -35,6 +35,9 @@ var (
 	ErrTargetUnhealthy = errors.New("target backend becomes unhealthy")
 	ErrInTxn           = errors.New("connection is in transaction")
 	ErrClosing         = errors.New("connection is closing")
+
+	// initSQLMu serializes InitSQL across concurrent connections so global-variable updates avoid TiKV write conflicts.
+	initSQLMu sync.Mutex
 )
 
 const (
@@ -254,13 +257,11 @@ func (mgr *BackendConnManager) Connect(ctx context.Context, clientIO pnet.Packet
 	}
 	snap := mgr.backendSnap.Load()
 	mgr.cmdProcessor.capability = mgr.authenticator.capability
-	if mgr.config.InitSQL != nil && snap != nil && snap.backend != nil {
-		if initSQL := mgr.config.InitSQL(snap.backend.ID()); initSQL != "" {
-			if _, _, initErr := mgr.cmdProcessor.query(snap.io, initSQL); initErr != nil {
-				mgr.logger.Warn("init SQL on initial connect failed", zap.String("backend_id", snap.backend.ID()), zap.Error(initErr))
-				mgr.quitSource.CompareAndSwap(int32(SrcNone), int32(Error2Source(initErr)))
-				return initErr
-			}
+	if snap != nil && snap.backend != nil {
+		if initErr := mgr.execInitSQL(snap.io, snap.backend.ID()); initErr != nil {
+			mgr.logger.Warn("init SQL on initial connect failed", zap.String("backend_id", snap.backend.ID()), zap.Error(initErr))
+			mgr.quitSource.CompareAndSwap(int32(SrcNone), int32(Error2Source(initErr)))
+			return initErr
 		}
 	}
 	mgr.updateTraffic(snap.io, snap.backend)
@@ -276,6 +277,20 @@ func (mgr *BackendConnManager) Connect(ctx context.Context, clientIO pnet.Packet
 		_ = mgr.Close()
 	}, mgr.logger)
 	return nil
+}
+
+func (mgr *BackendConnManager) execInitSQL(backendIO pnet.PacketIO, backendID string) error {
+	if mgr.config.InitSQL == nil {
+		return nil
+	}
+	initSQL := mgr.config.InitSQL(backendID)
+	if initSQL == "" {
+		return nil
+	}
+	initSQLMu.Lock()
+	_, _, err := mgr.cmdProcessor.query(backendIO, initSQL)
+	initSQLMu.Unlock()
+	return err
 }
 
 func (mgr *BackendConnManager) newExponentialBackOff() *backoff.ExponentialBackOff {
@@ -761,10 +776,8 @@ func (mgr *BackendConnManager) tryRedirect(ctx context.Context) {
 
 	if rs.err = mgr.authenticator.handshakeSecondTime(mgr.logger, mgr.clientIO, newBackendIO, mgr.backendTLS, sessionToken); rs.err == nil {
 		rs.err = mgr.initSessionStates(newBackendIO, sessionStates)
-		if rs.err == nil && mgr.config.InitSQL != nil {
-			if initSQL := mgr.config.InitSQL((*backendInst).ID()); initSQL != "" {
-				_, _, rs.err = mgr.cmdProcessor.query(newBackendIO, initSQL)
-			}
+		if rs.err == nil {
+			rs.err = mgr.execInitSQL(newBackendIO, (*backendInst).ID())
 		}
 	} else {
 		mgr.handshakeHandler.OnHandshake(mgr, newBackendIO.RemoteAddr().String(), rs.err, Error2Source(rs.err))
