@@ -28,8 +28,8 @@ Therefore, **the randomized paired micro-epoch block $k$ is the atomic unit of s
 
 | Metric | Source | Noise Immunity | Best Suited For |
 | :--- | :--- | :--- | :--- |
-| **`instructions:u`** | `perf stat` | Retired user-space instructions; **immune** to frequency scaling, preemption, and cache/bandwidth contention | Pure CPU/branch/parsing/execution overhead |
-| **`cycles:u`** | `perf stat` | **Immune to clock frequency scaling**; captures cache/memory stall changes | Data structure & memory-locality regressions |
+| **`instructions:u`** | `perf_event_open` | Retired user-space instructions; **immune** to frequency scaling, preemption, and cache/bandwidth contention | Pure CPU/branch/parsing/execution overhead |
+| **`cycles:u`** | `perf_event_open` | **Immune to clock frequency scaling**; captures cache/memory stall changes | Data structure & memory-locality regressions |
 | **Pure Backend RTT** | `benchproxy` | Measures true wall-clock execution including locks, sleeps, and TiKV RPCs | Wait/lock/goroutine-scheduling regressions & overall user latency |
 
 ---

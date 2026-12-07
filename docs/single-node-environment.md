@@ -80,4 +80,4 @@ Tested on `AMD Ryzen 9 9900X` (12 physical cores / 24 threads, single NUMA node,
   - `tikv-server`: physical cores `8,9`
   - `pd-server` + `benchproxy`: physical core `10`
   - Benchmark client (`sysbench` / `go-tpc`): physical core `11`
-- **`tmpfs` & Kernel Interfaces**: `/dev/shm` (`tmpfs`), `cgroup2fs` (`cpuset cpu io memory pids`), `/proc/sys/kernel/perf_event_paranoid = 2` (user-space `perf stat -e instructions:u,cycles:u`), `/sys/devices/system/cpu/cpufreq/boost`.
+- **`tmpfs` & Kernel Interfaces**: `/dev/shm` (`tmpfs`), `cgroup2fs` (`cpuset cpu io memory pids`), `/proc/sys/kernel/perf_event_paranoid = 2` (allows user-space `perf_event_open` for `instructions:u`, `cycles:u`, `task-clock:u`), `/sys/devices/system/cpu/cpufreq/boost`.

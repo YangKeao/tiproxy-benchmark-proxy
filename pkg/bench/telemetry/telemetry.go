@@ -4,14 +4,11 @@
 package telemetry
 
 import (
-	"bytes"
 	"fmt"
 	"os"
-	"os/exec"
 	"strconv"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 )
 
@@ -45,9 +42,7 @@ type Window struct {
 	startSchedOK   bool
 	startRunDelay  uint64
 	startExtStat   map[int]cpuStat
-	perfCmd        *exec.Cmd
-	perfStderr     bytes.Buffer
-	perfDone       chan error
+	perf           *perfSession
 	freqStop       chan struct{}
 	freqWG         sync.WaitGroup
 	freqMu         sync.Mutex
@@ -103,16 +98,7 @@ func (c *Collector) StartWindow(targetPID int) *Window {
 	}
 
 	if c.cfg.EnablePerf && targetPID > 0 {
-		cmd := exec.Command("perf", "stat", "-x,", "-p", strconv.Itoa(targetPID),
-			"-e", "instructions:u,cycles:u,task-clock:u")
-		cmd.Stderr = &w.perfStderr
-		if err := cmd.Start(); err == nil {
-			w.perfCmd = cmd
-			w.perfDone = make(chan error, 1)
-			go func() {
-				w.perfDone <- cmd.Wait()
-			}()
-		}
+		w.perf = startPerfSession(targetPID)
 	}
 
 	return w
@@ -163,15 +149,8 @@ func (c *Collector) StopWindow(w *Window) Metrics {
 		}
 	}
 
-	if w.perfCmd != nil && w.perfCmd.Process != nil {
-		_ = w.perfCmd.Process.Signal(syscall.SIGINT)
-		select {
-		case <-w.perfDone:
-		case <-time.After(3 * time.Second):
-			_ = w.perfCmd.Process.Kill()
-			<-w.perfDone
-		}
-		m.PerfInstructionsU, m.PerfCyclesU, m.PerfTaskClockNS = ParsePerfCSV(w.perfStderr.String())
+	if w.perf != nil {
+		m.PerfInstructionsU, m.PerfCyclesU, m.PerfTaskClockNS = w.perf.Stop()
 	}
 
 	return m
@@ -256,54 +235,6 @@ func ParseProcStat(content string) map[int]cpuStat {
 		out[cpuID] = cpuStat{total: total, idle: idle}
 	}
 	return out
-}
-
-// ParsePerfCSV parses `perf stat -x,` stderr output for instructions:u, cycles:u, and task-clock:u.
-func ParsePerfCSV(csv string) (instructions, cycles, taskClockNS uint64) {
-	for _, rawLine := range strings.Split(csv, "\n") {
-		line := strings.TrimSpace(rawLine)
-		if line == "" || strings.HasPrefix(line, "#") {
-			continue
-		}
-		parts := strings.Split(line, ",")
-		if len(parts) < 3 {
-			continue
-		}
-		valStr := strings.TrimSpace(parts[0])
-		unit := strings.TrimSpace(parts[1])
-		event := strings.TrimSpace(parts[2])
-		if valStr == "" || strings.HasPrefix(valStr, "<") {
-			continue
-		}
-		switch {
-		case strings.HasPrefix(event, "instructions"):
-			if v, err := strconv.ParseUint(valStr, 10, 64); err == nil {
-				instructions = v
-			} else if vf, err := strconv.ParseFloat(valStr, 64); err == nil && vf >= 0 {
-				instructions = uint64(vf)
-			}
-		case strings.HasPrefix(event, "cycles"):
-			if v, err := strconv.ParseUint(valStr, 10, 64); err == nil {
-				cycles = v
-			} else if vf, err := strconv.ParseFloat(valStr, 64); err == nil && vf >= 0 {
-				cycles = uint64(vf)
-			}
-		case strings.HasPrefix(event, "task-clock"):
-			if vf, err := strconv.ParseFloat(valStr, 64); err == nil && vf >= 0 {
-				switch unit {
-				case "msec":
-					taskClockNS = uint64(vf * 1e6)
-				case "sec":
-					taskClockNS = uint64(vf * 1e9)
-				case "usec":
-					taskClockNS = uint64(vf * 1e3)
-				default:
-					taskClockNS = uint64(vf)
-				}
-			}
-		}
-	}
-	return instructions, cycles, taskClockNS
 }
 
 // ParseCPUList parses CPU list specs like "0-5,12-17" or "6,7" into deduplicated sorted IDs.

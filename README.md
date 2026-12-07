@@ -6,7 +6,7 @@ A transparent A/B performance benchmarking proxy and single-node experimentation
 
 1. **Full TiDB + TiKV Stack**: Run a complete `1 PD + 1 TiKV + 2 TiDB (A/B)` topology on a single machine without mocks or unistore shortcuts that distort real execution paths.
 2. **Zero-Modification Benchmark Compatibility**: Interleave A/B traffic transparently at the MySQL wire protocol layer so existing benchmarks (`sysbench`, `go-tpc tpcc`, `YCSB`, etc.) work unmodified.
-3. **Noise Resilience & Sub-Microsecond Sensitivity**: Combine reversible `cgroups v2` CPU/L3/memory isolation, `tmpfs` storage, randomized micro-epoch time-multiplexing, and synchronized `perf` hardware counters (`instructions:u`, `cycles:u`, `task-clock:u`).
+3. **Noise Resilience & Sub-Microsecond Sensitivity**: Combine reversible `cgroups v2` CPU/L3/memory isolation, `tmpfs` storage, randomized micro-epoch time-multiplexing, and synchronized `perf_event_open` hardware counters (`instructions:u`, `cycles:u`, `task-clock:u`).
 4. **Skew- & Heteroscedasticity-Aware Statistics**: Account for right-skewed latency distributions and time-varying background bursts via lower asymmetric trimmed means, paired log-ratios, Wilcoxon signed-rank / Hodges-Lehmann estimators, and symmetric-weight sign-flip permutation tests.
 
 ## Architecture

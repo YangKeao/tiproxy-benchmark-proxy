@@ -59,7 +59,7 @@ Stage semantics:
 2. **`DRAIN`**: Polls (with periodic `Redirect` retries for connections finishing in-flight transactions) until `conns_on_old == 0 && inflight_on_old == 0`, ensuring strict hardware time-multiplexing on shared P-cores.
 3. **`WARMUP` (default `0.5s–1.5s`)**: All traffic runs on the new target TiDB, but samples are discarded (while still updating prepared-statement/transaction trackers). Absorbs TCP handshake, token auth, `SET SESSION_STATES`, and re-prepare costs.
 4. **`RECORDING` (default `3s–10s`)**: Opens the lock-free recording gate and starts synchronized telemetry:
-   - Window start: records monotonic start timestamp, snapshots `/proc/<tidb_pid>/schedstat` and `/proc/stat`, starts `cpufreq` sampling, and attaches `perf stat -p <pid> -e instructions:u,cycles:u,task-clock:u`.
+   - Window start: records monotonic start timestamp, snapshots `/proc/<tidb_pid>/schedstat` and `/proc/stat`, starts `cpufreq` sampling, and opens direct Linux `perf_event_open` counters (`instructions:u`, `cycles:u`, `task-clock:u`) across all `/proc/<tidb_pid>/task` threads.
    - During window: asynchronously streams every completed statement/transaction sample to `samples.jsonl`.
    - Window end: closes the gate, flushes the sample writer via a synchronous barrier (guaranteeing `sample_count` matches written lines), stops telemetry, and writes one line to `epoch_summary.jsonl`.
 

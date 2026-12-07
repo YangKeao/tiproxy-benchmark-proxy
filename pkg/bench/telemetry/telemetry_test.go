@@ -5,30 +5,19 @@ package telemetry
 
 import (
 	"os"
+	"runtime"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/require"
 )
 
-func TestParsePerfCSV(t *testing.T) {
-	csv := `1234567,,instructions:u,1000000,100.00,,
-2345678,,cycles:u,1000000,100.00,,
-12.345,msec,task-clock:u,1000000,100.00,,
-`
-	inst, cyc, tc := ParsePerfCSV(csv)
-	require.Equal(t, uint64(1234567), inst)
-	require.Equal(t, uint64(2345678), cyc)
-	require.Equal(t, uint64(12345000), tc)
-
-	// Graceful handling of <not counted>
-	csvNotCounted := `<not counted>,,instructions:u,0,100.00,,
-<not counted>,,cycles:u,0,100.00,,
-<not counted>,msec,task-clock:u,0,100.00,,
-`
-	inst, cyc, tc = ParsePerfCSV(csvNotCounted)
-	require.Equal(t, uint64(0), inst)
-	require.Equal(t, uint64(0), cyc)
-	require.Equal(t, uint64(0), tc)
+func TestScalePerfCount(t *testing.T) {
+	require.Equal(t, uint64(0), scalePerfCount(1234, 1000, 0))
+	require.Equal(t, uint64(1234), scalePerfCount(1234, 1000, 1000))
+	require.Equal(t, uint64(1234), scalePerfCount(1234, 1000, 1200))
+	require.Equal(t, uint64(2468), scalePerfCount(1234, 2000, 1000))
+	require.Equal(t, uint64(3000), scalePerfCount(1000, 3000, 1000))
 }
 
 func TestParseCPUList(t *testing.T) {
@@ -70,4 +59,43 @@ func TestCollectorSelfWindow(t *testing.T) {
 	m := c.StopWindow(w)
 	require.GreaterOrEqual(t, m.ExtCPUBusyRatio, 0.0)
 	require.LessOrEqual(t, m.ExtCPUBusyRatio, 1.0)
+}
+
+func TestCollectorSelfWindowWithPerf(t *testing.T) {
+	if runtime.GOOS != "linux" {
+		t.Skip("perf_event_open is Linux-only")
+	}
+
+	c := NewCollector(Config{
+		BenchCPUs:  []int{0},
+		ExtCPUs:    []int{0},
+		EnablePerf: true,
+	})
+	w := c.StartWindow(os.Getpid())
+
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		runtime.LockOSThread()
+		defer runtime.UnlockOSThread()
+		var y uint64
+		for i := 0; i < 5_000_000; i++ {
+			y += uint64(i) * 3
+		}
+		_ = y
+	}()
+
+	var x uint64
+	for i := 0; i < 5_000_000; i++ {
+		x += uint64(i) * 7
+	}
+	_ = x
+	wg.Wait()
+
+	m := c.StopWindow(w)
+	t.Logf("perf counters: inst=%d cycles=%d task_clock_ns=%d", m.PerfInstructionsU, m.PerfCyclesU, m.PerfTaskClockNS)
+	require.Greater(t, m.PerfInstructionsU, uint64(0))
+	require.Greater(t, m.PerfCyclesU, uint64(0))
+	require.Greater(t, m.PerfTaskClockNS, uint64(0))
 }
