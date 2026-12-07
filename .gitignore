@@ -1,0 +1,27 @@
+# Compiled binaries and Go test artifacts
+bin/
+*.exe
+*.test
+*.out
+
+# Local TLS and session-token signing keys/certs
+certs/
+*.pem
+*.key
+*.crt
+
+# Benchmark raw outputs, telemetry logs, and temporary data
+results/
+data/
+logs/
+tmp/
+ctl-engine-info-log/
+*.jsonl
+*.log
+*.csv
+
+# OS and IDE files
+.DS_Store
+.idea/
+.vscode/
+*.swp
