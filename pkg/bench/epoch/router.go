@@ -49,8 +49,9 @@ func (b *ABBackend) Keyspace() string    { return "" }
 func (b *ABBackend) ClusterName() string { return "" }
 
 type connEntry struct {
-	conn      router.RedirectableConn
-	backendID string
+	conn          router.RedirectableConn
+	backendID     string
+	redirectingTo string
 }
 
 type recordGate struct {
@@ -148,8 +149,8 @@ func (r *ABEpochRouter) GetBackendSelector(_ router.ClientInfo) router.BackendSe
 			conn.SetEventReceiver(r)
 			// If active target switched while this connection was dialing, redirect it immediately.
 			cur := r.activeTarget.Load()
-			if cur != nil && cur.ID() != be.ID() {
-				conn.Redirect(cur)
+			if cur != nil && cur.ID() != be.ID() && r.markRedirecting(conn.ConnectionID(), cur.ID()) {
+				r.sendRedirects([]router.RedirectableConn{conn}, cur)
 			}
 		},
 	)
@@ -172,9 +173,29 @@ func (r *ABEpochRouter) registerConn(conn router.RedirectableConn, backendID str
 			old.backendID = backendID
 		}
 		old.conn = conn
+		old.redirectingTo = ""
 	} else {
 		r.conns[cid] = &connEntry{conn: conn, backendID: backendID}
 		r.adjustConnCount(backendID, 1)
+	}
+	r.mu.Unlock()
+}
+
+func (r *ABEpochRouter) markRedirecting(connID uint64, targetID string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	entry, ok := r.conns[connID]
+	if !ok || entry.backendID == targetID || entry.redirectingTo == targetID {
+		return false
+	}
+	entry.redirectingTo = targetID
+	return true
+}
+
+func (r *ABEpochRouter) clearRedirecting(connID uint64, targetID string) {
+	r.mu.Lock()
+	if entry, ok := r.conns[connID]; ok && (targetID == "" || entry.redirectingTo == targetID) {
+		entry.redirectingTo = ""
 	}
 	r.mu.Unlock()
 }
@@ -211,21 +232,31 @@ func (r *ABEpochRouter) inflightOn(backendID string) int64 {
 	return r.inflightB.Load()
 }
 
-// redirectAwayFrom triggers Redirect(target) for every connection currently on otherID.
+// redirectAwayFrom triggers Redirect(target) for every connection currently on otherID
+// that does not already have a redirect to target in flight.
 func (r *ABEpochRouter) redirectAwayFrom(target *ABBackend) int {
+	targetID := target.ID()
 	r.mu.Lock()
 	var toRedirect []router.RedirectableConn
 	for _, entry := range r.conns {
-		if entry.backendID != target.ID() {
+		if entry.backendID != targetID && entry.redirectingTo != targetID {
+			entry.redirectingTo = targetID
 			toRedirect = append(toRedirect, entry.conn)
 		}
 	}
 	r.mu.Unlock()
 
+	return r.sendRedirects(toRedirect, target)
+}
+
+func (r *ABEpochRouter) sendRedirects(conns []router.RedirectableConn, target *ABBackend) int {
 	sent := 0
-	for _, c := range toRedirect {
+	targetID := target.ID()
+	for _, c := range conns {
 		if c.Redirect(target) {
 			sent++
+		} else {
+			r.clearRedirecting(c.ConnectionID(), targetID)
 		}
 	}
 	return sent
@@ -267,6 +298,9 @@ func (r *ABEpochRouter) OnRedirectSucceed(from, to string, conn router.Redirecta
 
 func (r *ABEpochRouter) OnRedirectFail(from, to string, conn router.RedirectableConn) error {
 	r.redirectFail.Add(1)
+	if conn != nil {
+		r.clearRedirecting(conn.ConnectionID(), to)
+	}
 	return nil
 }
 
